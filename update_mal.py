@@ -85,20 +85,20 @@ def extract_csrf_token(page_html):
     return None
 
 def parse_form_payload(page_html, bio_text):
-    """Find the edit profile form containing a textarea and populate all existing fields."""
+    """Find the edit profile form containing profile_aboutme and preserve all existing fields."""
     forms = re.findall(r'<form\b[^>]*>(.*?)</form>', page_html, re.IGNORECASE | re.DOTALL)
     target_form = None
     for f in forms:
-        if re.search(r'<textarea\b', f, re.IGNORECASE):
+        if "profile_aboutme" in f:
             target_form = f
             break
 
     if not target_form:
-        return None, None, None
+        return None
 
     payload = {}
 
-    # Preserve existing inputs (hidden, text, submit)
+    # Preserve existing <input> fields
     for tag in re.findall(r'<input\b[^>]*>', target_form, re.IGNORECASE):
         name_m = re.search(r'name=["\']([^"\']+)["\']', tag, re.IGNORECASE)
         if not name_m:
@@ -111,15 +111,27 @@ def parse_form_payload(page_html, bio_text):
 
         if input_type in ("checkbox", "radio"):
             if re.search(r'\bchecked\b', tag, re.IGNORECASE):
-                payload[name] = val
+                payload[name] = val or "1"
         elif input_type == "submit":
             if name not in payload:
                 payload[name] = val or "Submit"
         else:
             payload[name] = val
 
-    # Find the textarea for the About Me / biography field
-    textarea_name = None
+    # Preserve existing <select> dropdowns
+    for sel_m in re.finditer(r'<select\b([^>]*)>(.*?)</select>', target_form, re.IGNORECASE | re.DOTALL):
+        attrs, options_html = sel_m.group(1), sel_m.group(2)
+        name_m = re.search(r'name=["\']([^"\']+)["\']', attrs, re.IGNORECASE)
+        if not name_m:
+            continue
+        name = name_m.group(1)
+        selected_m = re.search(r'<option\b[^>]*\bselected\b[^>]*value=["\']([^"\']*)["\']', options_html, re.IGNORECASE)
+        if not selected_m:
+            selected_m = re.search(r'<option\b[^>]*value=["\']([^"\']*)["\'][^>]*\bselected\b', options_html, re.IGNORECASE)
+        if selected_m:
+            payload[name] = html.unescape(selected_m.group(1))
+
+    # Preserve existing <textarea> fields, ONLY replacing profile_aboutme
     for m in re.finditer(r'<textarea\b([^>]*)>(.*?)</textarea>', target_form, re.IGNORECASE | re.DOTALL):
         attrs = m.group(1)
         name_m = re.search(r'name=["\']([^"\']+)["\']', attrs, re.IGNORECASE)
@@ -127,20 +139,14 @@ def parse_form_payload(page_html, bio_text):
             continue
         name = name_m.group(1)
         existing_text = html.unescape(m.group(2))
-        if any(k in name.lower() for k in ("about", "bio", "profile")):
-            textarea_name = name
+        if name == "profile_aboutme":
             payload[name] = bio_text
         else:
             payload[name] = existing_text
 
-    # Fallback: use the first textarea if none matched the keywords
-    if not textarea_name:
-        m = re.search(r'<textarea\b[^>]*name=["\']([^"\']+)["\']', target_form, re.IGNORECASE)
-        if m:
-            textarea_name = m.group(1)
-            payload[textarea_name] = bio_text
-
-    return payload, textarea_name, target_form
+    # Make sure About Me is published
+    payload["about_me_published"] = "1"
+    return payload
 
 def update_mal_bio(bio_text):
     if not MAL_SESSION_COOKIE:
@@ -168,30 +174,32 @@ def update_mal_bio(bio_text):
         print(f"ERROR: Could not find csrf_token on editprofile.php (page title: {page_title!r}, url: {r.url}).")
         sys.exit(1)
 
-    payload, textarea_name, _ = parse_form_payload(r.text, bio_text)
-    if not payload or not textarea_name:
-        print("ERROR: Could not find the About Me textarea form on editprofile.php.")
+    payload = parse_form_payload(r.text, bio_text)
+    if not payload or "profile_aboutme" not in payload:
+        print("ERROR: Could not find profile_aboutme form on editprofile.php.")
         sys.exit(1)
 
     payload["csrf_token"] = csrf_token
-    print(f"Submitting to {edit_url} | textarea={textarea_name!r} | fields={list(payload.keys())}")
+    print(f"Submitting to {edit_url} | target='profile_aboutme' | fields={list(payload.keys())}")
 
     post_resp = session.post(edit_url, data=payload, timeout=20)
     if post_resp.status_code != 200:
         print(f"ERROR: Failed to update MAL biography. Status code: {post_resp.status_code}")
         sys.exit(1)
 
-    # Verify by checking the returned page for our bio marker
-    if "Watching This Season" in post_resp.text:
-        print("SUCCESS: MAL biography updated and verified on editprofile.php.")
+    # Print MAL's own feedback banner if present
+    for cls in ("goodresult", "badresult"):
+        msg = re.search(rf'class=["\'][^"\']*{cls}[^"\']*["\'][^>]*>(.*?)</div>', post_resp.text, re.IGNORECASE | re.DOTALL)
+        if msg:
+            clean_msg = re.sub(r"<[^>]+>", " ", msg.group(1)).strip()
+            print(f"MAL {cls}: {clean_msg}")
+
+    verify = session.get(f"https://myanimelist.net/profile/{MAL_USERNAME}", timeout=20)
+    if "Watching This Season" in verify.text:
+        print("SUCCESS: MAL biography updated and verified on public profile.")
     else:
-        print("WARNING: POST returned 200, checking profile response...")
-        verify = session.get(f"https://myanimelist.net/profile/{MAL_USERNAME}", timeout=20)
-        if "Watching This Season" in verify.text:
-            print("SUCCESS: MAL biography updated and verified on public profile.")
-        else:
-            print("ERROR: Submitted form returned 200, but biography text did not appear on profile.")
-            sys.exit(1)
+        print("ERROR: Submitted form returned 200, but biography text did not appear on profile.")
+        sys.exit(1)
 
 if __name__ == "__main__":
     new_bio = generate_bio()
