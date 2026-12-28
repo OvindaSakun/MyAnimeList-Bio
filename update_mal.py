@@ -33,16 +33,41 @@ def fetch_mal_list(media_type, status_id, limit=10):
         print(f"Error fetching {media_type} (status={status_id}): {e}")
         return []
 
+FAVOURITE_CHARACTERS_MALE = [
+    ("Guts", "https://myanimelist.net/character/422/Guts", "https://cdn.myanimelist.net/r/70x100/images/characters/13/284125.jpg"),
+    ("Musashi Miyamoto", "https://myanimelist.net/character/6194/Musashi_Miyamoto", "https://cdn.myanimelist.net/r/70x100/images/characters/9/557004.jpg"),
+    ("Thorfinn", "https://myanimelist.net/character/10138/Thorfinn", "https://cdn.myanimelist.net/r/70x100/images/characters/9/309871.jpg"),
+    ("Spike Spiegel", "https://myanimelist.net/character/1/Spike_Spiegel", "https://cdn.myanimelist.net/r/70x100/images/characters/11/516853.jpg"),
+    ("Lelouch Lamperouge", "https://myanimelist.net/character/417/Lelouch_Lamperouge", "https://cdn.myanimelist.net/r/70x100/images/characters/8/406163.jpg"),
+    ("Rintarou Okabe", "https://myanimelist.net/character/35252/Rintarou_Okabe", "https://cdn.myanimelist.net/r/70x100/images/characters/6/122643.jpg"),
+    ("Kiritsugu Emiya", "https://myanimelist.net/character/10010/Kiritsugu_Emiya", "https://cdn.myanimelist.net/r/70x100/images/characters/4/474826.jpg"),
+    ("Shinei Nouzen", "https://myanimelist.net/character/150823/Shinei_Nouzen", "https://cdn.myanimelist.net/r/70x100/images/characters/16/510122.jpg"),
+    ("Levi", "https://myanimelist.net/character/45627/Levi", "https://cdn.myanimelist.net/r/70x100/images/characters/2/241413.jpg"),
+    ("Johan Liebert", "https://myanimelist.net/character/719/Johan_Liebert", "https://cdn.myanimelist.net/r/70x100/images/characters/4/316522.jpg"),
+]
+
+def to_thumbnail_url(img_url, size="70x100"):
+    """Rewrite a MAL CDN image URL to the requested /r/<WxH>/ thumbnail size."""
+    base = img_url.split("?")[0]
+    if re.search(r"/r/\d+x\d+/", base):
+        return re.sub(r"/r/\d+x\d+/", f"/r/{size}/", base)
+    return base.replace("https://cdn.myanimelist.net/", f"https://cdn.myanimelist.net/r/{size}/", 1)
+
 def build_bbcode_grid(items, media_type):
-    """Convert MAL load.json items into clickable BBCode cover links."""
+    """Convert MAL load.json items into clickable BBCode cover links (~70x100px)."""
     blocks = []
     for item in items:
         rel_url = item.get("anime_url") if media_type == "animelist" else item.get("manga_url")
         img_url = item.get("anime_image_path") if media_type == "animelist" else item.get("manga_image_path")
         if rel_url and img_url:
             page_url = f"https://myanimelist.net{rel_url}" if rel_url.startswith("/") else rel_url
-            blocks.append(f"[url={page_url}][img]{img_url}[/img][/url]")
+            thumb_url = to_thumbnail_url(img_url, "70x100")
+            blocks.append(f"[url={page_url}][img]{thumb_url}[/img][/url]")
     return " ".join(blocks)
+
+def build_character_grid(characters):
+    """Convert (name, url, img_url) tuples into clickable BBCode portrait links (~70x100px)."""
+    return " ".join(f"[url={url}][img]{img_url}[/img][/url]" for _, url, img_url in characters)
 
 def generate_bio():
     watching = fetch_mal_list("animelist", 1, limit=10)
@@ -54,19 +79,22 @@ def generate_bio():
         print("All list fetches returned empty. Aborting update so bio is not wiped.")
         sys.exit(1)
 
-    bio = f"""Anime, manga, and an unreasonable amount of time spent organising my backlog. Currently trying to finish what I start.
+    bio = f"""um, i just watch anime and read manga
 
 [b]Watching This Season[/b]
 {build_bbcode_grid(watching, "animelist") if watching else "Nothing right now."}
 
-[b]Last Completed Anime[/b]
-{build_bbcode_grid(completed_anime, "animelist") if completed_anime else "None yet."}
-
 [b]Currently Reading[/b]
 {build_bbcode_grid(reading, "mangalist") if reading else "Nothing right now."}
 
+[b]Last Completed Anime[/b]
+{build_bbcode_grid(completed_anime, "animelist") if completed_anime else "None yet."}
+
 [b]Last Completed Manga[/b]
 {build_bbcode_grid(completed_manga, "mangalist") if completed_manga else "None yet."}
+
+[b]Favourite Characters (Male — Extended)[/b]
+{build_character_grid(FAVOURITE_CHARACTERS_MALE)}
 """
     return bio
 
