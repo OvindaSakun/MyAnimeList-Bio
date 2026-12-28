@@ -68,6 +68,21 @@ def generate_bio():
 """
     return bio
 
+def extract_csrf_token(html):
+    """Check meta tags and hidden form inputs for MAL's CSRF token."""
+    patterns = [
+        r'<meta\s+name=["\']csrf_token["\']\s+content=["\']([^"\']+)["\']',
+        r'<meta\s+content=["\']([^"\']+)["\']\s+name=["\']csrf_token["\']',
+        r'name=["\']csrf_token["\'][^>]*value=["\']([^"\']+)["\']',
+        r'value=["\']([^"\']+)["\'][^>]*name=["\']csrf_token["\']',
+        r'"csrf_token"\s*:\s*"([^"]+)"',
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, html, re.IGNORECASE)
+        if match:
+            return match.group(1)
+    return None
+
 def update_mal_bio(bio_text):
     if not MAL_SESSION_COOKIE:
         print("ERROR: Missing MAL_SESSION_COOKIE environment variable.")
@@ -89,13 +104,12 @@ def update_mal_bio(bio_text):
         print("Paste the full 'Cookie' request header from editprofile.php into MAL_SESSION_COOKIE.")
         sys.exit(1)
 
-    csrf_token = MAL_CSRF_TOKEN
+    csrf_token = MAL_CSRF_TOKEN or extract_csrf_token(r.text)
     if not csrf_token:
-        match = re.search(r'name="csrf_token"\s+value="([^"]+)"', r.text)
-        if not match:
-            print("ERROR: Could not find csrf_token on editprofile.php.")
-            sys.exit(1)
-        csrf_token = match.group(1)
+        title_match = re.search(r"<title>(.*?)</title>", r.text, re.IGNORECASE | re.DOTALL)
+        page_title = title_match.group(1).strip() if title_match else "Unknown"
+        print(f"ERROR: Could not find csrf_token on editprofile.php (page title: {page_title!r}, url: {r.url}).")
+        sys.exit(1)
 
     payload = {
         "csrf_token": csrf_token,
