@@ -14,6 +14,23 @@ HEADERS = {
     "Referer": "https://myanimelist.net/editprofile.php",
 }
 
+NSFW_GENRES = {"hentai", "erotica"}
+NSFW_RATINGS = {"rx", "r+"}
+SECTION_DIVIDER = "────────────────────────────────────────"
+VERIFY_MARKER = "Currently Watching"
+
+def is_nsfw(item):
+    """Return True if a MAL load.json entry has an NSFW genre or rating."""
+    genres = item.get("genres") or []
+    for g in genres:
+        name = g.get("name", "") if isinstance(g, dict) else str(g)
+        if name.strip().lower() in NSFW_GENRES:
+            return True
+    rating = str(item.get("anime_mpaa_rating_string") or "").strip().lower()
+    if rating in NSFW_RATINGS:
+        return True
+    return False
+
 def fetch_mal_list(media_type, status_id, limit=10):
     """
     Fetch anime/manga list directly from MyAnimeList's public load.json endpoint.
@@ -21,6 +38,7 @@ def fetch_mal_list(media_type, status_id, limit=10):
       Anime: 1 = Watching, 2 = Completed
       Manga: 1 = Reading,  2 = Completed
     order=5 sorts by Last Updated (descending).
+    Filters out NSFW entries (Hentai, Erotica, Rx, R+) before slicing to `limit`.
     """
     url = f"https://myanimelist.net/{media_type}/{MAL_USERNAME}/load.json"
     params = {"status": status_id, "order": 5, "offset": 0}
@@ -28,22 +46,28 @@ def fetch_mal_list(media_type, status_id, limit=10):
         resp = requests.get(url, params=params, headers=HEADERS, timeout=20)
         resp.raise_for_status()
         items = resp.json()
-        return items[:limit] if isinstance(items, list) else []
+        if not isinstance(items, list):
+            return []
+        safe_items = [item for item in items if not is_nsfw(item)]
+        skipped = len(items) - len(safe_items)
+        if skipped:
+            print(f"Filtered {skipped} NSFW item(s) from {media_type} (status={status_id}).")
+        return safe_items[:limit]
     except Exception as e:
         print(f"Error fetching {media_type} (status={status_id}): {e}")
         return []
 
 FAVOURITE_CHARACTERS_MALE = [
     ("Guts", "https://myanimelist.net/character/422/Guts", "https://cdn.myanimelist.net/r/70x100/images/characters/13/284125.jpg"),
-    ("Musashi Miyamoto", "https://myanimelist.net/character/6194/Musashi_Miyamoto", "https://cdn.myanimelist.net/r/70x100/images/characters/9/557004.jpg"),
-    ("Thorfinn", "https://myanimelist.net/character/10138/Thorfinn", "https://cdn.myanimelist.net/r/70x100/images/characters/9/309871.jpg"),
-    ("Spike Spiegel", "https://myanimelist.net/character/1/Spike_Spiegel", "https://cdn.myanimelist.net/r/70x100/images/characters/11/516853.jpg"),
     ("Lelouch Lamperouge", "https://myanimelist.net/character/417/Lelouch_Lamperouge", "https://cdn.myanimelist.net/r/70x100/images/characters/8/406163.jpg"),
+    ("Sung Jinwoo", "https://myanimelist.net/character/174185/Jin-woo_Sung", "https://cdn.myanimelist.net/r/70x100/images/characters/2/540692.jpg"),
     ("Rintarou Okabe", "https://myanimelist.net/character/35252/Rintarou_Okabe", "https://cdn.myanimelist.net/r/70x100/images/characters/6/122643.jpg"),
-    ("Kiritsugu Emiya", "https://myanimelist.net/character/10010/Kiritsugu_Emiya", "https://cdn.myanimelist.net/r/70x100/images/characters/4/474826.jpg"),
+    ("Spike Spiegel", "https://myanimelist.net/character/1/Spike_Spiegel", "https://cdn.myanimelist.net/r/70x100/images/characters/11/516853.jpg"),
+    ("Kim Dokja", "https://myanimelist.net/character/190996/Dok-ja_Kim", "https://cdn.myanimelist.net/r/70x100/images/characters/14/553114.jpg"),
+    ("Eren Yeager", "https://myanimelist.net/character/40882/Eren_Yeager", "https://cdn.myanimelist.net/r/70x100/images/characters/10/216895.jpg"),
+    ("Doyeon Choi", "https://myanimelist.net/character/292724/Doyeon_Choi", "https://cdn.myanimelist.net/r/70x100/images/characters/16/626349.jpg"),
+    ("Koyomi Araragi", "https://myanimelist.net/character/22036/Koyomi_Araragi", "https://cdn.myanimelist.net/r/70x100/images/characters/16/559456.jpg"),
     ("Shinei Nouzen", "https://myanimelist.net/character/150823/Shinei_Nouzen", "https://cdn.myanimelist.net/r/70x100/images/characters/16/510122.jpg"),
-    ("Levi", "https://myanimelist.net/character/45627/Levi", "https://cdn.myanimelist.net/r/70x100/images/characters/2/241413.jpg"),
-    ("Johan Liebert", "https://myanimelist.net/character/719/Johan_Liebert", "https://cdn.myanimelist.net/r/70x100/images/characters/4/316522.jpg"),
 ]
 
 def to_thumbnail_url(img_url, size="70x100"):
@@ -81,19 +105,24 @@ def generate_bio():
 
     bio = f"""um, i just watch anime and read manga
 
-[b]Watching This Season[/b]
+[b]Currently Watching ({len(watching)})[/b]
+{SECTION_DIVIDER}
 {build_bbcode_grid(watching, "animelist") if watching else "Nothing right now."}
 
-[b]Currently Reading[/b]
+[b]Currently Reading ({len(reading)})[/b]
+{SECTION_DIVIDER}
 {build_bbcode_grid(reading, "mangalist") if reading else "Nothing right now."}
 
-[b]Last Completed Anime[/b]
+[b]Last Completed Anime ({len(completed_anime)})[/b]
+{SECTION_DIVIDER}
 {build_bbcode_grid(completed_anime, "animelist") if completed_anime else "None yet."}
 
-[b]Last Completed Manga[/b]
+[b]Last Completed Manga ({len(completed_manga)})[/b]
+{SECTION_DIVIDER}
 {build_bbcode_grid(completed_manga, "mangalist") if completed_manga else "None yet."}
 
-[b]Favourite Characters (Male — Extended)[/b]
+[b]Favourite Characters: Extended (Male) ({len(FAVOURITE_CHARACTERS_MALE)})[/b]
+{SECTION_DIVIDER}
 {build_character_grid(FAVOURITE_CHARACTERS_MALE)}
 """
     return bio
@@ -274,11 +303,11 @@ def update_mal_bio(bio_text):
         saved_check.text,
         re.IGNORECASE | re.DOTALL,
     )
-    saved_classic = bool(saved_match and "Watching This Season" in html.unescape(saved_match.group(1)))
+    saved_classic = bool(saved_match and VERIFY_MARKER in html.unescape(saved_match.group(1)))
     print(f"Classic profile_aboutme saved on editprofile.php: {saved_classic}")
 
     verify = session.get(f"https://myanimelist.net/profile/{MAL_USERNAME}", timeout=20)
-    if "Watching This Season" in verify.text:
+    if VERIFY_MARKER in verify.text:
         print("SUCCESS: MAL biography updated and verified on public profile.")
     else:
         modern_theme = check_modern_about_me(verify.text)
