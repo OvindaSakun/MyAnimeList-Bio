@@ -1,0 +1,26 @@
+name: Auto-Update MAL Bio
+
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  update-mal:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Run MAL updater
+        env:
+          MAL_SESSION_COOKIE: ${{ secrets.MAL_SESSION_COOKIE }}
+        run: python update_mal.py
