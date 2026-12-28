@@ -144,14 +144,48 @@ def parse_form_payload(page_html, bio_text):
         else:
             payload[name] = existing_text
 
-    # Make sure About Me is published
-    payload["about_me_published"] = "1"
-    return payload
+    # Preserve existing form value for about_me_published instead of forcing it.
+    # (Forcing "1" can keep MAL's Modern About Me design active, which hides classic profile_aboutme.)
+    return payload, target_form
+
+def describe_about_me_fields(target_form):
+    """Return a readable summary of any about/publish/theme inputs in the form for debugging."""
+    details = []
+    for tag in re.findall(r'<input\b[^>]*>', target_form, re.IGNORECASE):
+        name_m = re.search(r'name=["\']([^"\']+)["\']', tag, re.IGNORECASE)
+        if not name_m:
+            continue
+        name = name_m.group(1)
+        if not any(k in name.lower() for k in ("about", "publish", "theme", "classic", "design")):
+            continue
+        type_m = re.search(r'type=["\']([^"\']+)["\']', tag, re.IGNORECASE)
+        val_m = re.search(r'value=["\']([^"\']*)["\']', tag, re.IGNORECASE)
+        checked = bool(re.search(r'\bchecked\b', tag, re.IGNORECASE))
+        details.append(
+            f"{name} (type={type_m.group(1) if type_m else 'text'}, "
+            f"value={val_m.group(1) if val_m else ''!r}, checked={checked})"
+        )
+    return details
+
+def check_modern_about_me(profile_html):
+    """Return the active Modern About Me theme id if rendered, otherwise None."""
+    m = re.search(
+        r'id=["\']modern-about-me["\'][^>]*data-ga-pageview-param=["\']([^"\']*)["\']',
+        profile_html,
+        re.IGNORECASE,
+    )
+    if m:
+        return m.group(1)
+    if re.search(r'id=["\']modern-about-me["\']', profile_html, re.IGNORECASE):
+        return "unknown"
+    return None
 
 def update_mal_bio(bio_text):
     if not MAL_SESSION_COOKIE:
         print("ERROR: Missing MAL_SESSION_COOKIE environment variable.")
         sys.exit(1)
+
+    print(f"Generated bio length: {len(bio_text)} characters.")
 
     session = requests.Session()
     session.headers.update(HEADERS)
@@ -174,10 +208,21 @@ def update_mal_bio(bio_text):
         print(f"ERROR: Could not find csrf_token on editprofile.php (page title: {page_title!r}, url: {r.url}).")
         sys.exit(1)
 
-    payload = parse_form_payload(r.text, bio_text)
-    if not payload or "profile_aboutme" not in payload:
+    parsed = parse_form_payload(r.text, bio_text)
+    if not parsed:
         print("ERROR: Could not find profile_aboutme form on editprofile.php.")
         sys.exit(1)
+
+    payload, target_form = parsed
+    if "profile_aboutme" not in payload:
+        print("ERROR: Parsed form did not contain profile_aboutme.")
+        sys.exit(1)
+
+    about_fields = describe_about_me_fields(target_form)
+    if about_fields:
+        print("Detected About Me form fields:")
+        for field in about_fields:
+            print(f"  - {field}")
 
     payload["csrf_token"] = csrf_token
     print(f"Submitting to {edit_url} | target='profile_aboutme' | fields={list(payload.keys())}")
@@ -194,11 +239,30 @@ def update_mal_bio(bio_text):
             clean_msg = re.sub(r"<[^>]+>", " ", msg.group(1)).strip()
             print(f"MAL {cls}: {clean_msg}")
 
+    # Confirm whether the classic profile_aboutme textarea actually saved our text
+    saved_check = session.get(edit_url, timeout=20)
+    saved_match = re.search(
+        r'<textarea\b[^>]*name=["\']profile_aboutme["\'][^>]*>(.*?)</textarea>',
+        saved_check.text,
+        re.IGNORECASE | re.DOTALL,
+    )
+    saved_classic = bool(saved_match and "Watching This Season" in html.unescape(saved_match.group(1)))
+    print(f"Classic profile_aboutme saved on editprofile.php: {saved_classic}")
+
     verify = session.get(f"https://myanimelist.net/profile/{MAL_USERNAME}", timeout=20)
     if "Watching This Season" in verify.text:
         print("SUCCESS: MAL biography updated and verified on public profile.")
     else:
-        print("ERROR: Submitted form returned 200, but biography text did not appear on profile.")
+        modern_theme = check_modern_about_me(verify.text)
+        if modern_theme:
+            print(
+                f"ERROR: Public profile is rendering MAL's Modern About Me design ({modern_theme}) "
+                "instead of the classic BBCode profile_aboutme field. "
+                "Switch your profile's About Me Design to 'Classic' in "
+                "https://myanimelist.net/editprofile.php so classic BBCode renders publicly."
+            )
+        else:
+            print("ERROR: Submitted form returned 200, but biography text did not appear on profile.")
         sys.exit(1)
 
 if __name__ == "__main__":
