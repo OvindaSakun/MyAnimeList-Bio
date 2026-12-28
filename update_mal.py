@@ -109,3 +109,8 @@ def update_mal_bio(bio_text):
     else:
         print(f"ERROR: Failed to update MAL biography. Status code: {post_resp.status_code}")
         sys.exit(1)
+
+if __name__ == "__main__":
+    new_bio = generate_bio()
+    print("--- Generated Bio ---\n" + new_bio)
+    update_mal_bio(new_bio)
